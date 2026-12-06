@@ -153,8 +153,8 @@ older one a row does not know its item's recast and only the 3-second gap holds 
 
 1. On Hailstone's login screen, click **Add-ons**, paste `https://github.com/projecthailstone/hailstone-autocombat`
    and press Look, then Install. The card lists what it asks to do; it gets no more than that. Hailstone keeps it up
-   to date. (By hand instead: copy the `autocombat` folder into the `scripts` folder of your Hailstone folder, so that
-   you have `scripts/autocombat/init.lua`.)
+   to date. (By hand instead: copy the `autocombat` folder into the `scripts/lua` folder of your Hailstone folder, so that
+   you have `scripts/lua/autocombat/init.lua`. Hailstone 0.7.4 and older use `scripts/autocombat/init.lua`.)
 2. In the game, type `/lua run autocombat`. To start it at every login, add it to `hailstone.ini`:
    `scripts.autoload = autocombat`.
 3. The compact window opens when the script starts. Hide or show it with `/autocombat`, or from the EQ menu:
