@@ -9,8 +9,9 @@ local function noop() end
 local function session(store, w, other)
   local command
   local io = fake.io()
-  local ui = {}
-  local hs = { chat = io.cmd, menu = noop, player = value({}), server_rule = noop, ui_function = function(k, fn) ui[k] = fn end,
+  local ui = { keeps = {} } -- keeps: each function's opts.keep, by name
+  local hs = { chat = io.cmd, menu = noop, player = value({}), server_rule = noop,
+    ui_function = function(k, fn, opts) ui[k], ui.keeps[k] = fn, opts and opts.keep end,
     hold_autoskill = noop }
   local me = { Name = value("Test"), CastTimeLeft = value(0), NumGems = value(8), Level = value(42),
     Gem = value({ Name = noop }), Casting = noop, Moving = value(false), CombatState = value("ACTIVE"),
@@ -36,6 +37,49 @@ local function session(store, w, other)
   command("on")
   return tick, command, io, ui
 end
+
+-- The two functions the windows ask for: marks (the extended target window) and windows (the closed window). Their
+-- keep is set, and their answers are the fields the state gives those windows.
+case("session: marks and windows answer what their windows draw, each kept as set", function()
+  local tick, _, _, ui = session(profiles.load(nil, settings.repair), fake.world())
+  tick()
+  eq(ui.keeps.marks, 0.25, "marks is kept a quarter second")
+  eq(ui.keeps.windows, 0.1, "windows is kept a tenth of a second")
+  eq(ui.keeps.state, nil, "state is not kept: an open window reads it on every draw")
+  local m, w = ui.marks(), ui.windows()
+  check(m.running ~= nil, "marks says whether it runs")
+  eq(m.force_id, 0, "no mob forced")
+  eq(#m.ignored, 0, "no mob ignored")
+  eq(#m.unreachable, 0, "no mob out of reach")
+  eq(#m.xtargets, 0, "no mob on the list")
+  eq(w.open, true, "the compact window shows from the start")
+  eq(w.settings_open, false, "settings closed")
+  ui.command("close")
+  eq(ui.windows().open, false, "closed by its close button")
+  ui.command("settings")
+  eq(ui.windows().settings_open, true, "settings shown by its command")
+  check(ui.marks().xtargets ~= nil, "marks still answers while settings are open")
+end)
+
+-- The compact window's answer: the fields it reads, kept a tenth of a second; the commands that change them show in it.
+case("session: view answers the compact window's fields, kept a tenth of a second", function()
+  local tick, _, _, ui = session(profiles.load(nil, settings.repair), fake.world())
+  tick()
+  eq(ui.keeps.view, 0.1, "view is kept a tenth of a second")
+  local v = ui.view()
+  eq(v.open, true, "the compact window shows from the start")
+  eq(v.settings_open, false, "settings closed")
+  check(type(v.running) == "boolean", "running says whether it runs")
+  if not v.running then eq(v.status, "Paused", "paused says so") end
+  eq(v.burn, false, "no burn from the start")
+  check(type(v.allowed) == "table", "allowed is a table of modes")
+  check(v.rev ~= nil, "the settings' revision is there")
+  ui.command("close")
+  eq(ui.view().open, false, "closed by its close button")
+  ui.command("settings")
+  eq(ui.view().settings_open, true, "settings shown by its command")
+  eq(ui.windows().settings_open, true, "the closed-window answer agrees")
+end)
 
 case("session: switching from assist to manual ends follow", function()
   local store = profiles.load({ mode = "assist", assist = { follow = true } }, settings.repair)

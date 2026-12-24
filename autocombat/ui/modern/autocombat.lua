@@ -21,9 +21,11 @@ local T = hud.T
 local C = T.color
 local SETTINGS_KEY = "AutoCombatSettingsWnd" -- the settings window
 
--- The script's functions (P: fetched once, nil while it is not running) and its state (st: read each frame), in
--- fields: a fresh table put in a file-level local is made old at once, and only a major collection frees it.
-local live = { P = nil, st = {} }
+-- The script's functions (P: fetched once, nil while it is not running) and its answers, in fields: a fresh table put
+-- in a file-level local is made old at once, and only a major collection frees it. st: what the Auto Combat window
+-- reads (its view, or the whole state while its settings are open); xt: what the Extended Target reads (its marks).
+-- Each window sets its own before it reads, so neither reads a field the other's answer does not have.
+local live = { P = nil, st = {}, xt = {} }
 local S = nil                    -- its settings, read again when they change (rev)
 local rev = -1
 local profs = nil                -- the profiles: { active, order, max, name_max }, read with the settings
@@ -1524,16 +1526,29 @@ end
 local xtOk, xtarget = pcall(dofile, "lib/xtarget.lua")
 if not xtOk or type(xtarget) ~= "table" or not xtarget.window then xtarget = nil end
 
+-- The clock the animations read: a status light's glow, a burn's flame, a forced row's pulse. ui.Clock does not draw
+-- the window on every refresh; the animation asks for its next step itself (ui.RedrawIn), a tenth of a second, so the
+-- window is kept between the steps. A client without either reads ui.GetTime(), which draws it on every refresh.
+local ANIM_STEP = 0.1
+local function animClock()
+  if ui.Clock and ui.RedrawIn then
+    ui.RedrawIn(ANIM_STEP)
+    return ui.Clock()
+  end
+  return ui.GetTime()
+end
+
 local function listed(ids, id)
   for _, v in ipairs(ids or {}) do if v == id then return true end end
   return false
 end
 
--- The mob in a slot (r.n, 0-based) and its marks, from the script's state: forced, ignored, out of reach.
+-- The mob in a slot (r.n, 0-based) and its marks, from the marks the window was given (live.xt): forced, ignored,
+-- out of reach.
 local function slotMob(r)
-  local x = (live.st.xtargets or {})[r.n + 1]
+  local x = (live.xt.xtargets or {})[r.n + 1]
   if not x or (x.id or 0) == 0 then return nil end
-  return x, live.st.force_id == x.id, listed(live.st.ignored, x.id), listed(live.st.unreachable, x.id)
+  return x, live.xt.force_id == x.id, listed(live.xt.ignored, x.id), listed(live.xt.unreachable, x.id)
 end
 
 local XT_ROW = {
@@ -1542,7 +1557,7 @@ local XT_ROW = {
     local x, forced, ignored, unreachable = slotMob(r)
     if not x then return nil end
     if forced then
-      local p = 0.55 + 0.45 * math.sin(ui.GetTime() * 5)
+      local p = 0.55 + 0.45 * math.sin(animClock() * 5)
       return { ring = { FORCE[1], FORCE[2], FORCE[3], 0.5 + 0.4 * p }, tag = { "FORCED", FORCE } }
     end
     if ignored then return { alpha = 0.45, strike = true, tag = { "IGNORED", C.muted } } end
@@ -1584,7 +1599,7 @@ local function burnButton(x0, y0, x1, y1, s, on)
   local hit = T.Hit("##acburn", x0, y0, x1, y1)
   local hovered, active = ui.IsItemHovered(), ui.IsItemActive()
   local rad = 8 * s
-  local pulse = on and (0.5 + 0.5 * math.sin(ui.GetTime() * 7)) or 0
+  local pulse = on and (0.5 + 0.5 * math.sin(animClock() * 7)) or 0
   if on then
     ui.DrawRectFilled(x0 - 4 * s, y0 - 4 * s, x1 + 4 * s, y1 + 4 * s, BURN[1], BURN[2], BURN[3], 0.10 + 0.30 * pulse,
       rad + 4 * s)
@@ -1624,7 +1639,8 @@ local function compact(x, y, w, h, s)
   local running = live.st.running
   local pad = 12 * s
   -- title row: a status light, the name; the gear (the close X is the frame's, at the right)
-  local t = ui.GetTime()
+  -- the glow while it runs, and the burn's flame and label: the clock asks for its next step (animClock)
+  local t = (running or live.st.burn) and animClock() or 0
   local light = running and C.good or C.faint
   local glow = running and (0.25 + 0.20 * math.sin(t * 4)) or 0
   if running then ui.DrawCircleFilled(x + pad + 4 * s, y + 15 * s, 7 * s, light[1], light[2], light[3], glow) end
@@ -1944,7 +1960,14 @@ end
 ui.window("Auto Combat", function()
   live.P = live.P or hs.Plugin("autocombat")
   if not live.P or not hs.InGame() then fromChar.names = nil return end
-  local st = live.P.state()
+  -- Closed, with its settings closed too, it asks only whether either is shown (kept a tenth of a second). With only
+  -- the compact window open it reads that window's view (kept the same way); the whole state is read while the settings
+  -- are open. An older script has neither and answers nil: it reads the state, as before.
+  local shown = live.P.windows()
+  if shown and not shown.open and not shown.settings_open then fromChar.names = nil return end
+  local st
+  if shown and not shown.settings_open then st = live.P.view() end
+  st = st or live.P.state()
   if not st then live.P = nil end -- the script stopped: ask for it again next time
   live.st = st or {}
   -- the other characters' list is read again each time the General page opens
@@ -1978,11 +2001,12 @@ end)
 -- lib/xtarget.lua, or the script is not running).
 ui.window("Extended Target", function()
   live.P = live.P or hs.Plugin("autocombat")
-  local st = xtarget and live.P and live.P.state()
+  -- Its marks (kept a quarter second); a script without them answers nil, and the whole state is read as before.
+  local st = xtarget and live.P and (live.P.marks() or live.P.state())
   if not st then
     if xtarget then live.P = nil end -- the script stopped (or is not running): ask for it again next time
     return ui.base_window()
   end
-  live.st = st
+  live.xt = st
   xtarget.window({ width = 210 + MARK_W, row = XT_ROW })
 end)

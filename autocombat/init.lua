@@ -535,6 +535,34 @@ hs.ui_function("state", function()
     end)(),
   }
 end)
+-- Whether the Auto Combat window and its settings are shown: all a closed window asks for. Kept a tenth of a second
+-- (opts.keep), so a window opened by a command comes up within that.
+hs.ui_function("windows", function() return { open = open, settings_open = settings_open } end, { keep = 0.1 })
+-- What the compact window shows, and no more: read while only it is open (the settings' page is read from state).
+-- Kept a tenth of a second too; its status light and burn animate by a clock that asks for each step itself.
+hs.ui_function("view", function()
+  return {
+    open = open,
+    settings_open = settings_open,
+    running = E.running,
+    burn = E.burn,
+    status = E.running and E.status or "Paused",
+    last = E.last,
+    allowed = allowed(),
+    rev = rev,
+  }
+end, { keep = 0.1 })
+-- What the extended target window marks: the mobs, the forced and ignored ones, the out of reach ones. Kept a quarter
+-- second (opts.keep); a click on the window draws it live.
+hs.ui_function("marks", function()
+  return {
+    xtargets = xt_list,
+    force_id = E.force_id,
+    ignored = id_list(E.ignore),
+    unreachable = id_list(E.reach.unreachable),
+    running = E.running,
+  }
+end, { keep = 0.25 })
 hs.ui_function("settings", function() load_settings() return S end)
 -- The profiles: { active, order = { names } }; and what the window does with them (profile_action).
 hs.ui_function("profiles", function()
